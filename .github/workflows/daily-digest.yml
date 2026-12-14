@@ -71,47 +71,16 @@ jobs:
           git remote add upstream https://github.com/duanyytop/agents-radar.git
           git fetch --no-tags --depth=1 upstream master
           printf 'UPSTREAM_COMMIT=%s\n' "$(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
-      - name: Validate upstream publication
-        id: upstream
+      - name: Reconcile upstream publications
         env:
           DAILY_RADAR_ADMIN_API_KEY: ${{ secrets.DAILY_RADAR_ADMIN_API_KEY }}
           DAILY_RADAR_API_URL: ${{ vars.DAILY_RADAR_API_URL || 'https://starcat-api.fly.dev' }}
-        run: |
-          for name in DAILY_RADAR_ADMIN_API_KEY DAILY_RADAR_API_URL; do
-            if [ -z "${!name}" ]; then echo "$name is required" >&2; exit 1; fi
-          done
-          node --check scripts/starcat/publish.mjs
-          node --test scripts/starcat/publish.test.mjs
-          node scripts/starcat/publish.mjs upstream-status \
-            --commit "$UPSTREAM_COMMIT" \
-            --date "${{ needs.route-source.outputs.date }}" >> "$GITHUB_OUTPUT"
-      - name: Wait for upstream publication
-        if: steps.upstream.outputs.ready == 'false'
-        env:
-          PENDING_REASON: ${{ steps.upstream.outputs.reason }}
+          EDITION_DATE: ${{ inputs.edition_date }}
           EVENT_NAME: ${{ github.event_name }}
           TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
-          printf '### Upstream publication pending\n\n%s\n' "$PENDING_REASON" >> "$GITHUB_STEP_SUMMARY"
-          # 手动回放必须明确成功/失败；最后一轮也不能将未发布报告伪装成同步成功。
-          if [ "$EVENT_NAME" != "schedule" ] || [ "$TRIGGER_SCHEDULE" = "0 10 * * *" ]; then
-            echo "::error::$PENDING_REASON"
-            exit 1
-          fi
-          echo "::notice::$PENDING_REASON; waiting for the next scheduled compensation run"
-      - name: Publish upstream snapshot
-        if: steps.upstream.outputs.ready == 'true'
-        env:
-          DAILY_RADAR_ADMIN_API_KEY: ${{ secrets.DAILY_RADAR_ADMIN_API_KEY }}
-          DAILY_RADAR_API_URL: ${{ vars.DAILY_RADAR_API_URL || 'https://starcat-api.fly.dev' }}
-        run: |
-          # Commit 秒级 Unix 时间保持单调递增；幂等键仍由完整报告内容派生。
-          SEQUENCE=$(git show -s --format=%ct "$UPSTREAM_COMMIT")
-          node scripts/starcat/publish.mjs upstream \
-            --commit "$UPSTREAM_COMMIT" \
-            --date "${{ needs.route-source.outputs.date }}" \
-            --sequence "$SEQUENCE" \
-            --apply
+          node --test scripts/starcat/publish.test.mjs scripts/starcat/reconcile.test.mjs
+          node scripts/starcat/reconcile.mjs --apply
 
   generate-and-publish:
     needs: route-source
