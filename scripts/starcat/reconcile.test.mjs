@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {plan, reconcile, verifyManifest} from './reconcile.mjs';
+const reports = ['ai-cli','ai-cli-en'];
+const manifest = {dates:['2026-12-13','2026-12-12','2026-12-11','2026-12-01'].map(date=>({date,reports}))};
+const edition = {reports:[{category:'ai-cli',language:'zh-Hans'},{category:'ai-cli',language:'en'}]};
+test('cross midnight retains previous editions and excludes old dates',()=>assert.deepEqual(plan(manifest,'2026-12-14').map(e=>e.date),['2026-12-11','2026-12-12','2026-12-13','2026-12-14']));
+test('explicit replay and invalid date',()=>{assert.equal(plan(manifest,'2026-12-14','2026-12-01').length,1);assert.throws(()=>plan(manifest,'2026-12-14','2026-02-30'));});
+test('manifest cannot silently omit a language or category',()=>{assert.throws(()=>verifyManifest({reports}, {reports:edition.reports.slice(0,1)}));assert.throws(()=>verifyManifest({reports:[...reports,'ai-hn','ai-hn-en']},edition));});
+test('missing today does not block historical replay; final round fails after replay',async()=>{for(const strict of [false,true]){const seen=[];const p=reconcile(plan(manifest,'2026-12-14'),{today:'2026-12-14',strict,load:date=>({...edition,date}),publish:async e=>seen.push(e.date),log:()=>{}});if(strict)await assert.rejects(p);else await p;assert.deepEqual(seen,['2026-12-11','2026-12-12','2026-12-13']);}});
+test('failed older edition does not block later editions',async()=>{const seen=[];await assert.rejects(reconcile(plan(manifest,'2026-12-14'),{today:'2026-12-14',strict:false,load:date=>({...edition,date}),publish:async e=>{seen.push(e.date);if(e.date==='2026-12-11')throw Error('failed');},log:()=>{}}));assert.equal(seen.length,3);});
